@@ -14,7 +14,7 @@
     },
     "homepage": "https://github.com/Florian-Noever/xliff-viewer",
     "qna": "https://github.com/Florian-Noever/xliff-viewer/issues",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "engines": {
         "vscode": "^1.134.0"
     },
