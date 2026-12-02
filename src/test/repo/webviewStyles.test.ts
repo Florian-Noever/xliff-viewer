@@ -114,3 +114,24 @@ describe('the chips row of a unit card', () => {
         expect(rules[0]).toContain('var(--label-column)');
     });
 });
+
+describe('the target field of a unit card', () => {
+    const card = (): string => styled().find(file => file.path.endsWith('/UnitCard.vue'))?.text ?? '';
+
+    it('takes the whole row in edit mode, while a read-only box keeps to its strings', () => {
+        // Read-only, a column of boxes as wide as their strings is what stays scannable.
+        expect(card().match(/^\.box \{[^}]*\}/m)?.[0]).toContain('align-self: flex-start;');
+        expect(card().match(/^\.unit-card\.editing \.box \{[^}]*\}/m)?.[0]).toContain('align-self: stretch;');
+    });
+
+    it('fills its column, and folds to one line and no further', () => {
+        // `resize: vertical` has no floor of its own, so a drag could take a field to nothing.
+        // One line rather than the height it opened at: a long target is worth folding away
+        // when it is not the one being read.
+        const field = card().match(/^\.target-input \{[^}]*\}/m)?.[0] ?? '';
+
+        expect(field).toMatch(/(?<![\w-])inline-size: 100%;/);
+        expect(field).not.toMatch(/(?:min|max)-inline-size/);
+        expect(field).toContain('min-block-size: calc(1lh + var(--field-chrome));');
+    });
+});

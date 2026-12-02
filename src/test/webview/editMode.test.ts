@@ -8,7 +8,6 @@ import { EditRefusal, useEditMode } from '../../webview/composables/useEditMode'
 import { useSearch } from '../../webview/composables/useSearch';
 import { useStateFilter } from '../../webview/composables/useStateFilter';
 import { stateLabel } from '../../webview/stateTone';
-import { FIELD_MAX_COLUMNS, FIELD_MIN_COLUMNS } from '../../webview/constants';
 import { DEFAULT_WEBVIEW_SETTINGS } from '../../shared/settings';
 import { SPEC_STATES, summariseUnits, XliffState } from '../../shared/state';
 import { documentDto, exampleUnitDto, fileDto } from '../support/dtoBuilders';
@@ -194,10 +193,11 @@ describe('remembering a state the reader chose', () => {
 });
 
 describe('the card in edit mode', () => {
-    function card(over: Partial<TransUnitDto> = {}, editing = true) {
+    function card(over: Partial<TransUnitDto> = {}, editing = true, attachTo?: HTMLElement) {
         const calls: { what: string; unitId: string; value: string }[] = [];
         const wrapper = mount(UnitCard, {
-            props: { unit: exampleUnitDto(over), settings: DEFAULT_WEBVIEW_SETTINGS, editing, name: 'Caption' },
+            attachTo,
+            props:{ unit: exampleUnitDto(over), settings: DEFAULT_WEBVIEW_SETTINGS, editing, name: 'Caption' },
             global: provideActions({
                 baseFileName: () => 'App.g.xlf',
                 updateTarget: (unitId, value) => calls.push({ what: 'target', unitId, value }),
@@ -298,39 +298,17 @@ describe('the card in edit mode', () => {
         expect(wrapper.get('textarea').attributes('rows')).toBe('3');
     });
 
-    it('starts at least as wide as the source it translates', () => {
-        // A floor rather than a width: `field-sizing: content` does the sizing, and it does
-        // it as the reader types. An `inline-size` here would freeze the field instead.
+    it('takes its width from the row, not from the strings it holds', () => {
+        // The box stretches in edit mode and the field fills its column, which the style scan
+        // checks. Nothing the source or the target says may narrow the field or cap it: a long
+        // target wraps at the width the panel has.
         const short = card({ source: 'Ab', target: 'Cd' });
-        const long = card({ source: 'A'.repeat(40), target: 'Cd' });
+        const long = card({ source: 'A'.repeat(400), target: 'B'.repeat(400) });
 
-        expect(short.wrapper.get('textarea').attributes('style')).toContain(`min-inline-size: ${FIELD_MIN_COLUMNS}ch`);
-        expect(long.wrapper.get('textarea').attributes('style')).toContain('min-inline-size: 40ch');
-        expect((short.wrapper.get('textarea').element as HTMLTextAreaElement).style.inlineSize).toBe('');
-    });
-
-    it('gives an empty target the room its source says it needs', () => {
-        const { wrapper } = card({ source: 'A'.repeat(50), target: undefined });
-
-        expect(wrapper.get('textarea').attributes('style')).toContain('min-inline-size: 50ch');
-    });
-
-    it('stops widening rather than becoming a wall of text', () => {
-        const { wrapper } = card({ source: 'A'.repeat(400) });
-
-        expect(wrapper.get('textarea').attributes('style')).toContain(`min-inline-size: ${FIELD_MAX_COLUMNS}ch`);
-    });
-
-    it('can be folded down to one line, and no further', () => {
-        // `resize: vertical` has no floor of its own, so a drag can take a field to nothing.
-        // One line rather than the height it opened at: a long target is worth folding away
-        // when it is not the one being read.
-        const one = card({ target: 'OneLine' });
-        const three = card({ target: 'one\ntwo\nthree' });
-
-        expect(one.wrapper.get('textarea').attributes('style')).toContain('min-block-size: calc(1lh');
-        expect(three.wrapper.get('textarea').attributes('style')).toContain('min-block-size: calc(1lh');
-        expect(three.wrapper.get('textarea').attributes('rows')).toBe('3');
+        for (const { wrapper } of [short, long]) {
+            const { style } = wrapper.get('textarea').element as HTMLTextAreaElement;
+            expect([style.inlineSize, style.minInlineSize, style.maxInlineSize]).toEqual(['', '', '']);
+        }
     });
 
     /** jsdom lays nothing out, so the field is told what it would have measured. */
@@ -366,26 +344,127 @@ describe('the card in edit mode', () => {
         expect(field.style.blockSize).toBe('43px');
     });
 
-    it('opens a wrapped target at its full height, before a key is ever pressed', () => {
-        // The field lives in a virtualiser, so it mounts as the tree scrolls. `rows` counts
-        // the target's own line breaks and knows nothing about the ones wrapping adds.
-        const measured = new WeakSet<HTMLTextAreaElement>();
-        const scrollHeight = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function measure(this: HTMLTextAreaElement) {
-            measured.add(this);
-            return 56;
+    /** Gives every field the `scrollHeight` that `height` says it would read. Returns the undo. */
+    function scrollHeights(height: (field: HTMLTextAreaElement) => number): () => void {
+        const spy = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function measure(this: HTMLTextAreaElement) {
+            return height(this);
         });
+        return () => spy.mockRestore();
+    }
+
+    it('opens a wrapped target at its full height, before a key is ever pressed', () => {
+        // The field lives in a virtualiser, so it mounts as the tree scrolls, inside a row that
+        // is built before it is attached — and off the page a field measures 0, as a browser's
+        // does. `rows` counts the target's own line breaks and knows nothing about the ones
+        // wrapping adds.
+        const restore = scrollHeights(field => (field.isConnected ? 56 : 0));
 
         try {
-            const { wrapper } = card({ target: 'a target long enough to wrap' });
-            const field = wrapper.get('textarea').element as HTMLTextAreaElement;
+            const { wrapper } = card({ target: 'a target long enough to wrap' }, true, document.body);
 
-            expect(measured.has(field)).toBe(true);
-            expect(field.style.blockSize).not.toBe('');
+            expect((wrapper.get('textarea').element as HTMLTextAreaElement).style.blockSize).toBe('57px');
         } finally {
-            scrollHeight.mockRestore();
+            restore();
         }
 
         expect(document.createElement('textarea').scrollHeight).toBe(0);
+    });
+
+    it('fits at the width editing gives its box, not the width the box had read-only', async () => {
+        // The card's `editing` class is what stretches the box, and Vue sets a card's own class
+        // after it has built the field inside it. Measured before that, the text wraps at the
+        // read-only width and the field opens too tall.
+        const restore = scrollHeights(field => (field.closest('.unit-card.editing') === null ? 90 : 56));
+
+        try {
+            const { wrapper } = card({ target: 'a target long enough to wrap' }, false);
+            await wrapper.setProps({ editing: true });
+
+            expect((wrapper.get('textarea').element as HTMLTextAreaElement).style.blockSize).toBe('57px');
+        } finally {
+            restore();
+        }
+    });
+
+    it('re-fits when its width changes, and keeps a height the reader dragged', async () => {
+        // The text re-wraps when the panel is resized, or when the tree's scrollbar comes or
+        // goes. A change of height alone is the fit itself, or a drag of the lower edge.
+        const observers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+        vi.stubGlobal('ResizeObserver', class {
+            private readonly targets = new Set<Element>();
+
+            public constructor(callback: ResizeObserverCallback) {
+                observers.push({ callback, targets: this.targets });
+            }
+
+            public observe(target: Element): void {
+                this.targets.add(target);
+            }
+
+            public unobserve(target: Element): void {
+                this.targets.delete(target);
+            }
+
+            public disconnect(): void {
+                this.targets.clear();
+            }
+        });
+        const watching = (field: Element) => observers.filter(observer => observer.targets.has(field));
+
+        try {
+            const { wrapper } = card({ target: 'a target long enough to wrap' }, true, document.body);
+            const field = wrapper.get('textarea').element as HTMLTextAreaElement;
+            const resized = async (): Promise<void> => {
+                for (const { callback } of watching(field)) {
+                    callback([{ target: field } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+                }
+                await new Promise(resolve => requestAnimationFrame(resolve));
+            };
+
+            field.style.blockSize = '200px';
+            await resized();
+            expect(field.style.blockSize).toBe('200px');
+
+            Object.defineProperty(field, 'offsetWidth', { configurable: true, get: () => 300 });
+            measuring(field, 88, 88);
+            await resized();
+            expect(field.style.blockSize).toBe('91px');
+
+            // Nothing keeps a field that is gone.
+            wrapper.unmount();
+            expect(watching(field)).toEqual([]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('puts the height back with the value when Escape abandons an edit', async () => {
+        const { wrapper } = card({ target: 'one line' });
+        const field = wrapper.get('textarea').element as HTMLTextAreaElement;
+        measuring(field, 88, 88);
+        field.value = 'one\ntwo\nthree\nfour';
+        await wrapper.get('textarea').trigger('input');
+
+        measuring(field, 40, 40);
+        await wrapper.get('textarea').trigger('keydown.esc');
+
+        expect(field.value).toBe('one line');
+        expect(field.style.blockSize).toBe('43px');
+    });
+
+    it('re-fits a target the host replaces, and keeps a dragged height through any other update', async () => {
+        // An undo in the text editor replaces the target under the field; a hint arriving
+        // changes nothing the field holds.
+        const { wrapper } = card({ target: 'one line' });
+        const field = wrapper.get('textarea').element as HTMLTextAreaElement;
+        field.style.blockSize = '200px';
+
+        await wrapper.setProps({ hints: [] });
+        expect(field.style.blockSize).toBe('200px');
+
+        measuring(field, 88, 88);
+        await wrapper.setProps({ unit: exampleUnitDto({ target: 'one\ntwo\nthree\nfour' }) });
+        expect(field.style.blockSize).toBe('91px');
     });
 
     it('offers exactly the ten states the spec defines, and none of the synthetic ones', () => {

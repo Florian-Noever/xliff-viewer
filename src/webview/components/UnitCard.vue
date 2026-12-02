@@ -32,10 +32,9 @@
                         <textarea
                             v-if="editing"
                             :id="targetId"
-                            :ref="fitOnMount"
+                            v-fit="translation.value ?? ''"
                             class="target-input"
                             :rows="targetRows"
-                            :style="fieldStyle"
                             spellcheck="false"
                             :value="translation.value ?? ''"
                             @input="fitOnInput($event)"
@@ -92,7 +91,6 @@ import { computed, useId } from 'vue';
 import MetaChips from './MetaChips.vue';
 import NoteList from './NoteList.vue';
 import StateBadge from './StateBadge.vue';
-import { FIELD_MAX_COLUMNS, FIELD_MIN_COLUMNS } from '../constants';
 import { stateLabel } from '../stateTone';
 import { translationLabel, translations } from '../translations';
 import { useUnitActions } from '../unitActions';
@@ -103,6 +101,7 @@ import { loadBearingWhitespace, whitespaceExplanation, whitespaceParts, Whitespa
 import type { TransUnitDto } from '@shared/dto';
 import type { WebviewSettings } from '@shared/settings';
 import type { Hint } from '../validation';
+import type { ObjectDirective } from 'vue';
 
 /**
  * One trans-unit, as a **labelled box**: the legend names the translated element and carries
@@ -135,22 +134,13 @@ const targetId = useId();
 const editing = computed(() => props.editing === true);
 
 /**
- * The rows the field starts with, until `fit` sizes it to its content on mount: enough that
- * a multi-line target does not open in a one-line slot.
+ * The rows the field starts with, until `v-fit` sizes it to its content: enough that a
+ * multi-line target does not open in a one-line slot.
  */
 const targetRows = computed(() => Math.min(8, Math.max(1, (props.unit.target ?? '').split('\n').length)));
 
-const longestLine = (value: string) => value.split('\n').reduce((widest, line) => Math.max(widest, line.length), 0);
-
-/**
- * **Floors**, not sizes: `field-sizing: content` widens the field as it is typed into, up to
- * `--field-max-inline`, and an `inline-size` would freeze it. Height has no cap; one line is
- * as far as `resize: vertical` may fold a target.
- */
-const fieldStyle = computed(() => ({
-    minInlineSize: `${Math.min(FIELD_MAX_COLUMNS, Math.max(FIELD_MIN_COLUMNS, longestLine(props.unit.source)))}ch`,
-    minBlockSize: 'calc(1lh + var(--field-chrome))',
-}));
+/** The width each field was last fitted at. A height is right only at the width it was measured at. */
+const fittedWidths = new WeakMap<HTMLTextAreaElement, number>();
 
 /**
  * Fits the field's height to what it holds, shrinking as well as growing. `scrollHeight`
@@ -159,7 +149,9 @@ const fieldStyle = computed(() => ({
  */
 function fit(field: HTMLTextAreaElement): void {
     field.style.blockSize = 'auto';
-    field.style.blockSize = `${field.scrollHeight + field.offsetHeight - field.clientHeight + 1}px`;
+    const height = field.scrollHeight + field.offsetHeight - field.clientHeight + 1;
+    fittedWidths.set(field, field.offsetWidth);
+    field.style.blockSize = `${height}px`;
 }
 
 function fitOnInput(event: Event): void {
@@ -167,15 +159,52 @@ function fitOnInput(event: Event): void {
 }
 
 /**
- * A function ref rather than `onMounted`: the field lives in a `v-for` inside a virtualiser,
- * so it mounts and unmounts as the tree scrolls. A target that wraps has to open at its full
- * height, not at the one line `rows` would give it.
+ * Re-fits a field whose **width** changed, since its text now wraps differently: the panel
+ * was resized, or the tree's scrollbar came or went. A change of height alone is a fit or a
+ * drag of the lower edge, and a dragged height is the reader's to keep. The fit waits a
+ * frame, because a `ResizeObserver` whose callback resizes what it observes reports a loop.
  */
-function fitOnMount(element: unknown): void {
-    if (element instanceof HTMLTextAreaElement) {
-        fit(element);
+function refitWhereWidthChanged(entries: readonly ResizeObserverEntry[]): void {
+    for (const { target } of entries) {
+        const field = target as HTMLTextAreaElement;
+        if (field.offsetWidth !== fittedWidths.get(field)) {
+            requestAnimationFrame(() => {
+                if (field.isConnected) {
+                    fit(field);
+                }
+            });
+        }
     }
 }
+
+let widthWatch: ResizeObserver | undefined;
+
+/**
+ * `v-fit`: keeps a field as tall as what it holds, from the moment it is on the page.
+ *
+ * `mounted` rather than a function ref. A ref runs while Vue is still building the row: in a
+ * row the virtualiser has just created, the field is not in the document yet and every height
+ * reads 0, and the card's `editing` class, which widens the box, lands after its children.
+ * By `mounted` the whole tree is in place.
+ *
+ * The binding is the committed target, so a value the host replaces — an undo, say — is
+ * fitted again, while any other update leaves a dragged height alone.
+ */
+const vFit: ObjectDirective<HTMLTextAreaElement, string> = {
+    mounted(field) {
+        fit(field);
+        widthWatch ??= new ResizeObserver(refitWhereWidthChanged);
+        widthWatch.observe(field);
+    },
+    updated(field, { value, oldValue }) {
+        if (value !== oldValue) {
+            fit(field);
+        }
+    },
+    beforeUnmount(field) {
+        widthWatch?.unobserve(field);
+    },
+};
 
 /**
  * Committed on **blur**, never per keystroke, which would make each keystroke an undo step.
@@ -188,10 +217,11 @@ function commitTarget(event: Event): void {
     }
 }
 
-/** Escape abandons what was typed and puts the committed value back. */
+/** Escape abandons what was typed and puts the committed value back, at its own height. */
 function revert(event: Event): void {
     const field = event.target as HTMLTextAreaElement;
     field.value = props.unit.target ?? '';
+    fit(field);
     field.blur();
 }
 
@@ -264,6 +294,15 @@ const hint = computed(() => {
     border-radius: var(--radius-sm);
 }
 
+/*
+ * A field needs room that a label does not. Read-only, the box is as wide as its longest
+ * string, which keeps a column of them scannable; editing, it takes the row, so a target is
+ * typed across the width the panel has rather than the width its old value had.
+ */
+.unit-card.editing .box {
+    align-self: stretch;
+}
+
 .legend {
     display: flex;
     align-items: center;
@@ -305,14 +344,17 @@ const hint = computed(() => {
 }
 
 .target-input {
-    /* The padding and border below, which `min-block-size` and `fit` allow for. */
+    /* The padding and border below, which the one-line floor allows for. */
     --field-chrome: 8px;
 
     display: block;
     box-sizing: border-box;
-    /* The field grows with what is typed into it, in both directions, as it is typed. */
+    /* The whole column: a long target wraps at the width the panel has, and `fit` sets the height. */
+    inline-size: 100%;
+    /* One line is as far as `resize: vertical` may fold a target. */
+    min-block-size: calc(1lh + var(--field-chrome));
+    /* What `fit` measures is the text's own height, even below the `rows` the field opened with. */
     field-sizing: content;
-    max-inline-size: min(var(--field-max-inline), 100%);
     /* Room to put the caret before the first character and after the last one. */
     padding: 3px 7px;
     border: 1px solid var(--vscode-input-border, transparent);

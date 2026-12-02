@@ -56,7 +56,7 @@ Turn editing on with the toolbar toggle, or start every file that way with `xlif
 
 - The translation row becomes a field. It is committed when you leave it, not on every keystroke, so `Ctrl+Z` undoes a translation rather than a letter
 - `Escape` abandons what you typed and puts the committed value back
-- The field is as wide as what it holds and grows as you add lines; drag its lower edge for more room
+- The field spans the row and is as tall as its text, growing as you type; drag its lower edge to resize it
 - Editing a target sets its state to `xliffViewer.stateOnEdit`; clearing one always sets `needs-translation`. Picking a state yourself overrides both
 - A base file (`.g.xlf`) is never editable — it is the generator's output. The GUI says so rather than showing a dead field
 - A file this editor cannot write back without losing something — an XLIFF `<header>`, inline tags such as `<x/>`, comments, CDATA — opens read-only and says why; edit it as text instead
