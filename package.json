@@ -165,7 +165,8 @@
         "test:integration:desktop": "node ./out/test/runIntegration.js",
         "test:integration:web": "vscode-test-web --browserType=chromium --headless --extensionDevelopmentPath=. --extensionTestsPath=out/web/test/integration/index.js .",
         "package": "vsce package --no-dependencies",
-        "run-in-browser": "vscode-test-web --browserType=chromium --extensionDevelopmentPath=. ."
+        "run-in-browser": "vscode-test-web --browserType=chromium --extensionDevelopmentPath=. .",
+        "preview": "node .github/preview/scripts/record.mjs"
     },
     "devDependencies": {
         "@stylistic/eslint-plugin": "^5.10.0",
@@ -189,6 +190,7 @@
         "mocha": "^12.0.3",
         "npm-run-all2": "^9.1.0",
         "picomatch": "^4.0.7",
+        "playwright-core": "^1.63.0",
         "typescript": "^6.0.3",
         "typescript-eslint": "^8.73.0",
         "vite": "^8.3.8",

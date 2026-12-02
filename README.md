@@ -4,6 +4,8 @@ Open `.xlf` and `.xliff` translation files as a structured, themed GUI instead o
 
 > **Read-only until you say otherwise.** A file opens as a viewer; editing is a toggle away, and when it is off the GUI says which of the three reasons applies. Writes go through VS Code's own edit machinery, so undo, dirty state and save behave exactly as they do in the text editor.
 
+![XLIFF Viewer: a translation file opens as a structured tree, a search finds an untranslated unit, and edit mode gives it its translation](./.github/preview/preview.gif)
+
 ---
 
 ## ✨ Features

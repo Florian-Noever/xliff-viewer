@@ -14,7 +14,8 @@ const CITATION = /\bDEC-\d{3}\b|\bD-\d{2}\b|§\s?\d|\\u00[aA]7\d|\b(?:TOOL|DATA|
 
 const filesIn = (folder: string): string[] => listFiles(fileURLToPath(new URL(`${folder}/`, REPO))).map(path => `${folder}/${path}`);
 
-const scanned = (): string[] => [...FOLDERS.flatMap(filesIn), ...ROOT_FILES].filter(path => fileURLToPath(new URL(path, REPO)) !== SELF);
+/** Text only: the README preview below `.github` is a GIF, whose bytes can read as anything. */
+const scanned = (): string[] => [...FOLDERS.flatMap(filesIn), ...ROOT_FILES].filter(path => fileURLToPath(new URL(path, REPO)) !== SELF && !path.endsWith('.gif'));
 
 function citations(path: string): string[] {
     return readFileSync(new URL(path, REPO), 'utf8')
